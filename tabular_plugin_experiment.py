@@ -51,7 +51,7 @@ def load_source(dataset):
 
 
 def prepare(dataset, *, n_train=300, split_seed=17026, output=OUTPUT, starts=24,
-            numerical_backend=None):
+            numerical_backend=None, sample_size=None, sample_seed=27026):
     """Remove exact duplicate rows; split whole identical-X groups before scaling."""
     X, target, source_hashes = load_source(dataset)
     raw_x, raw_y = X.to_numpy(float), target.to_numpy(float)
@@ -60,6 +60,9 @@ def prepare(dataset, *, n_train=300, split_seed=17026, output=OUTPUT, starts=24,
     table = X.copy()
     table['__target__'] = raw_y
     retained = np.flatnonzero(~table.duplicated().to_numpy())
+    unique_rows = len(retained)
+    if sample_size is not None:
+        retained = np.sort(np.random.default_rng(sample_seed).choice(retained, sample_size, replace=False))
     x, y = raw_x[retained], raw_y[retained]
     _, groups = np.unique(x, axis=0, return_inverse=True)
     order = np.random.default_rng(split_seed).permutation(np.unique(groups))
@@ -93,7 +96,7 @@ def prepare(dataset, *, n_train=300, split_seed=17026, output=OUTPUT, starts=24,
                 np.testing.assert_array_equal(saved[key], data[key])
     else:
         np.savez_compressed(folder/'dataset.npz', **data)
-    config = dict(dataset=dataset, raw_rows=len(raw_y), removed_exact_duplicates=len(raw_y)-len(y),
+    config = dict(dataset=dataset, raw_rows=len(raw_y), removed_exact_duplicates=len(raw_y)-unique_rows,
                   retained_rows=len(y), n_features=x.shape[1], n_train=len(train), n_test=len(test),
                   split_seed=split_seed, optimization_seed=505, starts=starts,
                   split=f'Shuffle identical-X groups; add whole groups until exactly {n_train} training rows. Remaining groups are test.',
@@ -108,6 +111,9 @@ def prepare(dataset, *, n_train=300, split_seed=17026, output=OUTPUT, starts=24,
                   storage='Keep dataset, MAP fits, pointwise predictions/scores; no HMC samples or dense test covariances.')
     if numerical_backend is not None:
         config['numerical_backend'] = numerical_backend
+    if sample_size is not None:
+        config.update(sample_size=sample_size, sample_seed=sample_seed, available_unique_rows=unique_rows,
+                      sampling='Uniform sample without replacement from exact-deduplicated records, before train/test splitting.')
     if (folder/'experiment.json').exists():
         assert json.loads((folder/'experiment.json').read_text()) == config
     write_json(folder/'experiment.json', config)
@@ -116,8 +122,18 @@ def prepare(dataset, *, n_train=300, split_seed=17026, output=OUTPUT, starts=24,
         method = method.replace('300 train and 3661 test', f'{len(train)} train and {len(test)} test')
         method = method.replace('Use 24 L-BFGS-B starts', f'Use {starts} L-BFGS-B starts')
         (folder/'method.txt').write_text(method, encoding='utf-8')
+        if sample_size is not None:
+            method = method.replace('all other\ngroups are test.', 'all other selected groups are test.')
+            method = method.replace(f'rows: {len(train)} train and {len(test)} test.',
+                                    f'rows before subsampling; the selected subset has {len(train)} train and {len(test)} test.')
+            method = method[:method.index('\nResults:')]
+            method += (f'\nSUBSAMPLE: uniformly select {sample_size} of {unique_rows} unique records without replacement '
+                       f'using seed {sample_seed}, then split these into {len(train)} training and {len(test)} test rows. '
+                       'Unselected records are unused. No prior fits are reused.\n')
+            method += f'\nResults: {folder}\n'
+            (folder/'method.txt').write_text(method, encoding='utf-8')
     print(f'{dataset}: {len(train)} train, {len(test)} test, {x.shape[1]} inputs; '
-          f'{len(raw_y)-len(y)} exact duplicate rows removed', flush=True)
+          f'{len(raw_y)-unique_rows} exact duplicate rows removed', flush=True)
     return folder, data, config
 
 
@@ -276,6 +292,9 @@ def summarize(datasets=('concrete', 'power'), *, destination=OUTPUT, output=OUTP
                    r'after removing 937 exact duplicate records. Quality is treated as continuous. '
                    r'Scores evaluate held-out observed $y$. Hyperparameters and $\mu$ or $\beta$ are plug-in '
                    r'estimates; mixing uncertainty is integrated. GHP fixes $\lambda=\omega=1$, and STP fixes $\nu=5$.')
+        if 'sample_size' in counts:
+            caption += (f' A random subset of {counts["sample_size"]} unique records is selected '
+                        f'without replacement using seed {counts["sample_seed"]}; other records are unused.')
     lines = [r'\begin{table}[htbp]', r'\centering',
         r'\caption{'+caption+'}',
         r'\label{tab:'+('wine_plugin' if tuple(datasets) == ('wine',) else 'tabular_plugin')+'}', r'\begin{tabular}{llrrrr}', r'\toprule',

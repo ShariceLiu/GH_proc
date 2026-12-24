@@ -170,15 +170,19 @@ def infer(model,method,seed,previous,settings):
         for i in range(1,len(starts),2):starts[i]=model.exchange(starts[i])
     else:starts=np.asarray(previous)
     extra={};diag={}
-    if method=='hmc':
-        result=sample_hmc(model.target,starts,warmup=settings['warmup'],draws=settings['samples'],seed=seed,
-            step_size=.05,target_accept=settings['target_accept'],leapfrog_steps=(12,30),swap_pairs=model.swaps)
-        samples=result['samples'];extra={k:v for k,v in result.items() if isinstance(v,np.ndarray) and k!='samples'}
-        diag=dict(divergences=int(result['divergent'].sum()),acceptance=result['acceptance'].mean(axis=1).tolist())
-    else:samples=slice_sample(model,starts,seed,settings['warmup'],settings['samples'])
+    if method in ('nuts','hmc'):
+        from nuts_sampler import sample_nuts
+        samples,diag,extra=sample_nuts(model.target,starts,warmup=settings['warmup'],draws=settings['samples'],seed=seed,
+            target_accept=settings['target_accept'],max_tree_depth=settings.get('max_tree_depth',8),
+            exchange=model.exchange if model.swaps else None)
+    elif method=='slice':
+        samples=slice_sample(model,starts,seed,settings['warmup'],settings['samples'])
+        diag=dict(sampler='Coordinate stepping-out slice',width=1.,max_step_out=64)
+    else:raise ValueError(f'Unknown inference method: {method}')
     d=chain_diagnostics(model.physical(samples));diag.update({k:v.tolist() for k,v in d.items()})
     diag['diagnostics_ok']=bool(np.max(d['rhat'])<1.01 and np.min(d['ess_bulk'])>=400
-                                and np.min(d['ess_tail'])>=400 and diag.get('divergences',0)==0)
+                                and np.min(d['ess_tail'])>=400 and diag.get('divergences',0)==0
+                                and diag.get('tree_budget_reached',0)==0)
     return samples,diag,extra
 
 

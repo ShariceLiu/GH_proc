@@ -26,6 +26,8 @@ def validate(datasets=('concrete', 'power'), *, destination=OUTPUT, models=MODEL
         assert config['source_sha256'] == hashes
         raw = X.copy(); raw['__target__'] = Y.to_numpy()
         retained = np.flatnonzero(~raw.duplicated().to_numpy())
+        if 'sample_size' in config:
+            retained = np.sort(np.random.default_rng(config['sample_seed']).choice(retained, config['sample_size'], replace=False))
         np.testing.assert_array_equal(d['source_row_ids'],retained)
         np.testing.assert_array_equal(d['x'],X.to_numpy()[retained])
         np.testing.assert_array_equal(d['y'],Y.to_numpy()[retained])

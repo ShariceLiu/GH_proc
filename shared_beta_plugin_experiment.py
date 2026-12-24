@@ -139,7 +139,8 @@ def score_prediction(pred, truth_f, truth_y, test, *, check=False):
     """Pointwise density/CRPS and independent moment/CDF checks."""
     scores, pointwise, validation = {}, {}, {}
     if pred['mixing'] == 'gig':
-        W, weights, diagnostics = mixing_quadrature(pred)
+        W, log_weights, diagnostics = mixing_quadrature(pred, log_weights=True)
+        weights = np.exp(log_weights)
         np.testing.assert_allclose(weights@W, pred['W_mean'], rtol=1e-8)
         np.testing.assert_allclose(weights@(W-pred['W_mean'])**2, pred['W_var'], atol=1e-9, rtol=1e-7)
         means = pred['location'][None, :]+W[:, None]*pred['conditional_beta']
@@ -156,7 +157,7 @@ def score_prediction(pred, truth_f, truth_y, test, *, check=False):
         np.testing.assert_allclose(dist.cdf(ci[:, 1]), .975, atol=1e-7)
         if pred['mixing'] == 'gig':
             variances = W[:, None]*np.diag(pred[f'{name}_scale_cov'])[None, :]
-            mix_logpdf = special.logsumexp(np.log(weights[:, None])+stats.norm.logpdf(truth, means, np.sqrt(variances)), axis=0)
+            mix_logpdf = special.logsumexp(log_weights[:, None]+stats.norm.logpdf(truth, means, np.sqrt(variances)), axis=0)
             np.testing.assert_allclose(mix_logpdf, logpdf, atol=2e-6, rtol=1e-7)
             for endpoint, probability in [(0, .025), (1, .975)]:
                 mix_cdf = weights@special.ndtr((ci[:, endpoint]-means)/np.sqrt(variances))

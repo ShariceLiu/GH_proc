@@ -36,6 +36,12 @@ class CRPSTests(unittest.TestCase):
         assert_allclose(actual, exact, atol=1e-8)
         scaled, _ = gaussian_mixture_crps(3*truth+7, 3*means+7, 9*variances, weights)
         assert_allclose(scaled, 3*actual, atol=1e-8)
+        # Power spectra can have very large units; relative accuracy must not
+        # trigger a demand for unattainable absolute floating-point accuracy.
+        huge, diagnostics = gaussian_mixture_crps(1e11*truth, 1e11*means, 1e22*variances, weights)
+        assert_allclose(huge/1e11, exact, atol=1e-8)
+        self.assertTrue(np.all(diagnostics['integration_error_estimate']+
+            diagnostics['tail_error_bound'] <= 1e-8+1e-8*np.abs(huge)))
         self.assertTrue(d['all_components_used'])
 
     def test_mixture_is_not_average_component_CRPS(self):

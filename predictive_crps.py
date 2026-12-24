@@ -94,7 +94,11 @@ def gaussian_mixture_crps(truth, means, variances, weights=None, *, atol=1e-8,
         if np.any(error+bound > atol+rtol*np.abs(value+offset)):
             # quad_vec controls a batch norm: a large score can otherwise allow
             # an error estimate above the tolerance of smaller scores in the batch.
-            value, error, info = integrate.quad_vec(integrand, 0., 1., epsabs=atol, epsrel=0.,
+            # Enforce the strictest pointwise *combined* tolerance. Using atol
+            # alone can request impossible sub-machine precision for large-unit
+            # observations (e.g. spectral power), despite a valid relative budget.
+            batch_atol = .1*float(np.min(atol+rtol*np.abs(value+offset)))
+            value, error, info = integrate.quad_vec(integrand, 0., 1., epsabs=batch_atol, epsrel=0.,
                                                     norm='max', quadrature='gk21', full_output=True)
             neval += int(info.neval)
             refinements += 1

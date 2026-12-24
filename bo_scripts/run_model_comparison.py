@@ -1,4 +1,4 @@
-"""Eight models x MAP/HMC/slice, with independent resumable BO trajectories."""
+"""Eight models x MAP/NUTS/slice, with independent resumable BO trajectories."""
 import os
 os.environ.setdefault('MKL_THREADING_LAYER','SEQUENTIAL')
 import argparse
@@ -17,7 +17,9 @@ from multi_model_bo import Model,ModelAcquisition,infer,MODELS,LABELS,PRIOR_CENT
 from gh_bo_core import objective
 from run_pilot import ROOT,initial_state,write_json,reference_minimum,save_history
 
-METHODS=('map','hmc','slice')
+from diagnostic_plot import plot_regret, diagnostic_legend, sources_compatible
+
+METHODS=('map','nuts','slice')
 
 
 def clean(value):
@@ -29,13 +31,13 @@ def clean(value):
 
 def summarize(folder,config):
     rows=[];fig,axes=plt.subplots(1,3,figsize=(15,4),sharey=True)
-    for ax,method in zip(axes,METHODS):
+    for ax,method in zip(axes,config.get('methods',METHODS)):
         for name in MODELS:
             cp=folder/name/method/'checkpoint.json'
             if not cp.exists():continue
             state=json.loads(cp.read_text());y=np.asarray(state['y']);u=np.asarray(state['u'])
             regret=np.minimum.accumulate(y)[4:]-config['reference']['value']
-            ax.plot(np.arange(len(regret)),regret,'o-',label=LABELS[name],markersize=3)
+            plot_regret(ax,regret,cp.parent,method,LABELS[name])
             rows.append(dict(model=name,method=method,completed_bo_steps=state['completed_steps'],
                 best_y=float(y.min()),best_x=float(5+5*u[y.argmin()]),simple_regret=float(regret[-1]),
                 inference_seconds=sum(t['inference_seconds'] for t in state['timings']),
@@ -43,7 +45,7 @@ def summarize(folder,config):
         ax.set(title=method.upper(),xlabel='Completed BO steps');ax.grid(alpha=.2)
         if ax.lines:ax.legend(fontsize=7)
     axes[0].set_ylabel('Simple regret');fig.suptitle(f"Seed {config['seed']}: model comparison")
-    fig.tight_layout();fig.savefig(folder/'comparison.png',dpi=160);plt.close(fig)
+    diagnostic_legend(fig);fig.savefig(folder/'comparison.png',dpi=160);plt.close(fig)
     if rows:
         with (folder/'summary.csv').open('w',newline='') as f:
             writer=csv.DictWriter(f,fieldnames=rows[0]);writer.writeheader();writer.writerows(rows)
@@ -53,23 +55,25 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--seed',type=int,default=0);p.add_argument('--steps',type=int,default=5)
     p.add_argument('--models',nargs='+',choices=MODELS,default=list(MODELS))
-    p.add_argument('--methods',nargs='+',choices=METHODS,default=list(METHODS))
+    p.add_argument('--methods',nargs='+',choices=(*METHODS,'hmc'),default=list(METHODS),help='hmc is a compatibility alias for nuts')
     p.add_argument('--warmup',type=int,default=256);p.add_argument('--samples',type=int,default=512)
     p.add_argument('--chains',type=int,default=2);p.add_argument('--map-starts',type=int,default=8)
     p.add_argument('--target-accept',type=float,default=.95);p.add_argument('--acquisition-draws',type=int,default=64)
-    p.add_argument('--output',type=Path,default=ROOT/'bo_figure'/'eight_model_comparison')
+    p.add_argument('--output',type=Path,default=ROOT/'bo_figure'/'eight_model_nuts_comparison')
+    p.add_argument('--max-tree-depth',type=int,default=8)
     args=p.parse_args()
-    if args.seed<0 or args.steps<0 or args.warmup<50 or args.samples<8 or args.chains<2 or args.map_starts<2 or args.acquisition_draws<1 or not 0<args.target_accept<1:
+    args.methods=list(dict.fromkeys('nuts' if m=='hmc' else m for m in args.methods))
+    if not 1<=args.max_tree_depth<=12 or args.seed<0 or args.steps<0 or args.warmup<50 or args.samples<8 or args.chains<2 or args.map_starts<2 or args.acquisition_draws<1 or not 0<args.target_accept<1:
         p.error('Need nonnegative seed/steps, warmup>=50, samples>=8, chains>=2, map-starts>=2, acquisition-draws>=1, 0<target-accept<1')
-    settings={k:getattr(args,k) for k in ['seed','warmup','samples','chains','map_starts','target_accept','acquisition_draws']}
-    names=['bo_scripts/run_model_comparison.py','bo_scripts/multi_model_bo.py','bo_scripts/beta_gp_bo.py',
+    settings={k:getattr(args,k) for k in ['seed','warmup','samples','chains','map_starts','target_accept','acquisition_draws','max_tree_depth']}
+    names=['bo_scripts/nuts_sampler.py','bo_scripts/run_model_comparison.py','bo_scripts/multi_model_bo.py','bo_scripts/beta_gp_bo.py',
            'bo_scripts/gh_bo_core.py','bo_scripts/run_pilot.py','GH_proc_joint_hmc.py','GP_TP_hmc.py',
            'GH_proc_w_betaprior_hmc.py','GH_proc_w_betaprior.py','GH_proc_w_betaprior_fit.py','GH_proc_w_betaprior_multid.py']
     hashes={n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in names}
     folder=args.output/f'seed_{args.seed:03d}';folder.mkdir(exist_ok=True,parents=True);path=folder/'experiment.json'
     if path.exists():
         config=json.loads(path.read_text())
-        if config['settings']!=settings or config['source_sha256']!=hashes:
+        if config['settings']!=settings or not sources_compatible(config['source_sha256'],hashes):
             raise ValueError('Changed inference settings or source: use a new --output folder')
     else:
         x=np.sort(qmc.LatinHypercube(d=1,seed=args.seed).random(5).ravel());y=objective(x)
@@ -89,7 +93,7 @@ def main():
             noise='Infer k under the same log-prior; no noise added to objective; conditional noise W*k (GP: k).',
             scaling='Fixed initial-data centering/scaling; zero mean statements refer to standardized coordinates.',
             acquisition='Latent f EI, xi=0; 96 log-W nodes when needed; 1001 grid + local refinement; exclude duplicates.',
-            sampler='Adaptive HMC (not NUTS), randomized 12-30 leapfrog steps. Slice uses stepping-out/shrinkage. Both exchange kernel labels with posterior correction where applicable.',
+            sampler='Pyro NUTS: dual-averaged step size and dense mass adaptation during fixed warmup; dynamic trajectories capped by max_tree_depth. Slice: coordinate stepping-out/shrinkage, width=1, max_step_out=64. Both use posterior-corrected kernel-label moves where applicable.',
             resume='Total --steps budget; independent per-model/method states; per-update deterministic seeds; fresh adaptation.')
         write_json(path,config)
     write_json(folder/'requested_budget.json',dict(steps=args.steps,models=args.models,methods=args.methods))

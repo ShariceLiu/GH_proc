@@ -46,7 +46,7 @@ class Checks(unittest.TestCase):
                 self.assertAlmostEqual(model.target(q)[0],expected,places=10)
                 ref=fixed_function_prediction(self.y,self.x,self.xp,v0=v,k=k,w=w,
                     mixing='gp' if model.gp else 'ig' if name=='stp_zero' else 'gig')
-                for method in ('map','hmc','slice'):
+                for method in ('map','nuts','slice'):
                     acq=ModelAcquisition(model,q[None,:],method);mean,var,weights=acq.components(self.xp)
                     np.testing.assert_allclose(weights@mean,ref['f_mean'],atol=1e-9)
                     np.testing.assert_allclose(weights@(var+mean**2)-(weights@mean)**2,ref['f_var'],atol=1e-8)
@@ -60,7 +60,7 @@ class Checks(unittest.TestCase):
                 model=Model(self.x,self.y,name);q=model.physical(model.base)
                 kind='mu_gp' if model.gp else JOINT[name]
                 reference=conditional_prediction(self.y,self.x,self.xp,np.r_[q,0.] if model.gp else q,model=kind)
-                mean,var,_=ModelAcquisition(model,model.base[None,:],'hmc').components(self.xp)
+                mean,var,_=ModelAcquisition(model,model.base[None,:],'nuts').components(self.xp)
                 np.testing.assert_allclose(mean[0],reference['f_mean'],atol=1e-12)
                 np.testing.assert_allclose(var[0],np.diag(reference['f_cov']),atol=1e-12)
 
@@ -92,15 +92,15 @@ class Checks(unittest.TestCase):
                     np.testing.assert_allclose(acq(self.xp),ei,atol=1e-9,rtol=1e-7)
 
     def test_resume_all_models_methods(self):
-        root=Path(__file__).resolve().parents[1]/'bo_figure'/'eight_model_validation_resume'
+        root=Path(__file__).resolve().parents[1]/'bo_figure'/'eight_model_nuts_validation_resume'
         script=Path(__file__).with_name('run_model_comparison.py')
         def run(name,steps):
-            command=[sys.executable,'-B',str(script),'--steps',str(steps),'--warmup','50','--samples','8',
+            command=[sys.executable,'-B',str(script),'--steps',str(steps),'--max-tree-depth','3','--warmup','50','--samples','8',
                      '--map-starts','4','--acquisition-draws','4','--output',str(root/name)]
             result=subprocess.run(command,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             return {(model,method):json.loads((root/name/'seed_000'/model/method/'checkpoint.json').read_text())
-                    for model in MODELS for method in ['map','hmc','slice']}
+                    for model in MODELS for method in ['map','nuts','slice']}
         one=run('split',1);split=run('split',2);full=run('continuous',2);noop=run('split',2)
         for key in split:
             with self.subTest(combination=key):

@@ -11,7 +11,7 @@ import numpy as np
 from scipy import linalg, special, stats
 
 from GH_proc_joint_hmc import _inputs_1d
-from GH_proc_w_betaprior import _w_quadrature
+from GH_proc_w_betaprior import _w_quadrature, _legendre_rule
 
 
 def log_scaled_bessel_k(order, argument):
@@ -238,10 +238,10 @@ scale=sqrt(chi*c), b_scipy=b*sqrt(chi/c), a=sqrt(chi*(psi+b*b/c)).
     return stats.norm(loc=m+b, scale=np.sqrt(c))
 
 
-def mixing_quadrature(prediction):
+def mixing_quadrature(prediction, *, log_weights=False):
     """Normalized nodes for CRPS/checks and numerically stable GH quantiles."""
     if prediction['mixing'] == 'gp':
-        return np.ones(1), np.ones(1), dict(n_particles=1)
+        return np.ones(1), np.zeros(1) if log_weights else np.ones(1), dict(n_particles=1)
     if prediction['mixing'] == 'gig':
         p, chi, psi = (prediction[f'W_{key}'] for key in ('lambda', 'chi', 'psi'))
         argument = np.sqrt(chi*psi)
@@ -259,6 +259,11 @@ def mixing_quadrature(prediction):
     minimum = int(prediction.get('quadrature_min_particles', 64))
     tail_drop = float(prediction.get('quadrature_tail_log_drop', 60.))
     t, weights, diagnostics = _w_quadrature(log_density, center, minimum, 2048, 1e-11, tail_drop, None)
+    if log_weights:
+        # Tiny W masses can dominate an extreme observation's density even
+        # when exp(log_mass) underflows. Preserve them for log-density checks.
+        mass = log_density(t)+np.log(_legendre_rule(len(t))[1])
+        weights = mass-special.logsumexp(mass)
     return np.exp(t), weights, diagnostics
 
 
@@ -281,12 +286,11 @@ def refine_density_quadrature(prediction, truth, name='y'):
         prediction['quadrature_tail_log_drop'] = drop*2**expansion
         for minimum in (128, 256, 512, 1024):
             prediction['quadrature_min_particles'] = minimum
-            W, weights, _ = mixing_quadrature(prediction)
+            W, log_weights, _ = mixing_quadrature(prediction, log_weights=True)
             mean = prediction['location']+W[:, None]*prediction['conditional_beta']
             sd = np.sqrt(W[:, None]*np.diag(prediction[f'{name}_scale_cov']))
-            positive = weights > 0
-            numerical = special.logsumexp(np.log(weights[positive, None])+
-                stats.norm.logpdf(truth, mean[positive], sd[positive]), axis=0)
+            numerical = special.logsumexp(log_weights[:, None]+
+                stats.norm.logpdf(truth, mean, sd), axis=0)
             density_ok = np.all(np.abs(numerical-analytic) <= 1e-7+1e-9*np.abs(analytic))
             intervals_ok = True
             for target in ('f', 'y'):

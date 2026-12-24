@@ -124,8 +124,8 @@ def validate(seeds=SEEDS, *, experiment=None):
                         np.testing.assert_allclose(dist.cdf(p['y_ci'][:, 0]), .025, atol=1e-7)
                         np.testing.assert_allclose(dist.cdf(p['y_ci'][:, 1]), .975, atol=1e-7)
                         if j == 0:
-                            nodes, weights, _ = mixing_quadrature(p)
-                            logp = special.logsumexp(np.log(weights[:, None])+stats.norm.logpdf(y[row],
+                            nodes, log_weights, _ = mixing_quadrature(p, log_weights=True)
+                            logp = special.logsumexp(log_weights[:, None]+stats.norm.logpdf(y[row],
                                 scale*(location+nodes[:, None]*effect),
                                 scale*np.sqrt(nodes[:, None]*(np.diag(S)+k))), axis=0)
                             np.testing.assert_allclose(-logp[held], p['y_nlpd'], atol=1e-5, rtol=1e-7)

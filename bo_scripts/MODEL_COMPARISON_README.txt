@@ -2,7 +2,7 @@ Eight-model Bayesian optimization comparison
 ==========================================
 Run from repository root in the existing Python environment:
   python -B bo_scripts/run_model_comparison.py --seed 0 --steps 5
-All eight models and MAP/HMC/slice run by default (24 trajectories).
+All eight models and MAP/NUTS/slice run by default (24 trajectories).
 Five shared initial points, then five BO evaluations per trajectory.
 Continue ALL completed trajectories to ten total BO steps:
   python -B bo_scripts/run_model_comparison.py --seed 0 --steps 10
@@ -26,7 +26,7 @@ MAP: same fixed-function plug-in approach as map_fixed_function_30_experiment:
 joint log(theta),log(W) mode, conditional GP mean for beta/mu, freeze the
 function and recompute/integrate W. GP has no W. Constant beta/mu are fixed
 at their joint posterior mode; W is then integrated conditional on them.
-HMC: existing adaptive HMC (NOT NUTS), joint theta,W, retaining latent GP
+NUTS: Pyro adaptive NUTS, joint theta,W, retaining latent GP
 uncertainty in Gaussian conditional predictions. Slice: same posterior using
 coordinate-wise stepping-out/shrinkage. Both use posterior-corrected kernel
 exchanges where there are two components. For constant beta, EI integrates W
@@ -47,12 +47,13 @@ priors, scalar mu~N(0,4), beta~N(0,1). w is inverse squared lengthscale.
 Priors are fixed across updates. No held-out objective values inform fitting.
 
 Defaults: 2 chains, 256 warmup, 512 retained draws per chain, 64 EI draws,
-8 MAP starts, target acceptance .95. HMC uses randomized 12-30 leapfrog steps.
+8 MAP starts, target acceptance .95. NUTS adapts step size and a dense mass matrix during warmup;
+trajectory lengths are dynamic, with --max-tree-depth 8 by default.
 These are pilot settings; inspect diagnostic flags before scientific use.
 Options: --warmup --samples --chains --map-starts --target-accept
 --acquisition-draws. Changes require a new --output directory.
 
-Output: bo_figure/eight_model_comparison/seed_000/
+Output: bo_figure/eight_model_nuts_comparison/seed_000/
   experiment.json: model definitions, priors, scaling, settings, source hashes
   summary.csv: all completed model/method outcomes and timing
   comparison.png: regret by model, three panels for inference methods
@@ -84,6 +85,15 @@ still applied identically to all eight models).
 
 Run only the additions:
   python -B bo_scripts/run_model_comparison.py --seed 0 --steps 5 --models gp_zero stp_zero ghp_zero
-The new default output is eight_model_comparison. Existing five-model
+The new default output is eight_model_nuts_comparison. Existing five-model
 results are left intact; their old source hashes will not match this version.
 Use the new output folder for the expanded comparison.
+
+NUTS replacement: --methods nuts is the canonical name; hmc is accepted as
+a compatibility alias and writes nuts-labelled outputs. Old HMC checkpoints
+are not continued under a changed sampler. Existing results are retained.
+Slice uses width=1 in sampling coordinates and a 64-interval stepping-out
+budget; warmup and retained draw counts still require convergence checks.
+NUTS diagnostics include final step sizes, divergences and full-tree-budget
+counts. NPZ artifacts include leapfrog counts and inverse mass matrices.
+The diagnostic pass flag also requires no full-tree-budget trajectories.

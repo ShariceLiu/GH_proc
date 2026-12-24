@@ -9,6 +9,21 @@ from GH_fixed_function import fixed_function_prediction, marginal_distribution, 
 
 
 class FixedFunctionPredictionTests(unittest.TestCase):
+    def test_extreme_tail_preserves_log_quadrature_weights(self):
+        from GH_fixed_function import gig_moments
+        mean, var = gig_moments(-14., 2494.85, 295.77)
+        p = dict(mixing='gig', W_lambda=-14., W_chi=2494.85, W_psi=295.77,
+                 W_mean=mean, W_var=var, location=np.array([0.]),
+                 conditional_beta=np.array([.5]), y_scale_cov=np.array([[.1]]),
+                 y_mean=np.array([.5*mean]), y_var=np.array([.1*mean+.25*var]))
+        truth = np.array([100.])
+        refine_density_quadrature(p, truth)
+        nodes, logweights, _ = mixing_quadrature(p, log_weights=True)
+        self.assertTrue(np.any(np.exp(logweights) == 0))
+        actual = special.logsumexp(logweights+stats.norm.logpdf(truth[0], .5*nodes, np.sqrt(.1*nodes)))
+        expected = StableGHMarginals(p, 'y').logpdf(truth)[0]
+        np.testing.assert_allclose(actual, expected, atol=1e-7, rtol=1e-9)
+
     def test_large_negative_gig_order(self):
         from scipy import integrate
         from GH_fixed_function import gig_moments, log_scaled_bessel_k
